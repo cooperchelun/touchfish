@@ -8,8 +8,8 @@
     :root { --bg:#0f172a; --card:#1e293b; --accent:#38bdf8; --safe:#22c55e; --warn:#f59e0b; --danger:#ef4444; --text:#f8fafc; --muted:#94a3b8; }
     * { box-sizing:border-box; font-family:system-ui,-apple-system,"Microsoft JhengHei",sans-serif; }
     body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); display:flex; justify-content:center; align-items:center; padding:16px; }
-    .wrap { width:100%; max-width:940px; display:grid; grid-template-columns:1.45fr 1fr; gap:16px; }
-    @media (max-width:780px){ .wrap{ grid-template-columns:1fr; } }
+    .wrap { width:100%; max-width:980px; display:grid; grid-template-columns:1.35fr 1fr; gap:16px; }
+    @media (max-width:1100px){ .wrap{ grid-template-columns:1fr; } }
     .card { background:var(--card); border-radius:16px; padding:20px; box-shadow:0 16px 36px rgba(0,0,0,.4); }
     .top { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; font-size:14px; color:var(--muted); }
     .badge { padding:4px 10px; border-radius:999px; font-weight:700; font-size:12px; background:#334155; color:#fff; }
@@ -92,7 +92,7 @@
       dead: "./assets/IMG_3362.jpeg"
     };
 
-    let offsetMs = 0, state = null, joinedRound = null, submittedRound = null, loadedRound = null;
+    let offsetMs = 0, state = null, joinedRound = null, submittedRound = null, boardTimer = null;
     let isPhoneOut = false, mKeyLocked = false, isDead = false;
     let score = 0, lives = 3, slackCount = 0, soundOn = false;
     let activeWatchKey = null, caughtInWatchWave = false;
@@ -220,34 +220,57 @@
       $("phoneStateVal").textContent = isPhoneOut ? "📱 在外面" : "📚 已收好";
     }
 
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
     async function submitScore(roundId, finalScore, status) {
       if (submittedRound === roundId) return;
       submittedRound = roundId;
       const nickname = (nickInput.value.trim() || localStorage.getItem("boss_nick") || "摸魚同學").slice(0, 20);
-      await fetch(`${API_BASE}/api/score`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roundId, nickname, score: finalScore, status })
-      });
-      loadBoard(roundId);
+      try {
+        await fetch(`${API_BASE}/api/score`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ roundId, nickname, score: finalScore, status })
+        });
+      } finally {
+        setTimeout(() => loadBoard(roundId), 400);
+        setTimeout(() => loadBoard(roundId), 1800);
+      }
     }
 
     async function loadBoard(roundId) {
       try {
-        const res = await fetch(`${API_BASE}/api/leaderboard?roundId=${roundId}`, { cache: "no-store" });
+        const res = await fetch(`${API_BASE}/api/leaderboard?roundId=${roundId}&t=${Date.now()}`, { cache: "no-store" });
         const data = await res.json();
         const rows = data.leaderboard || [];
         $("boardBody").innerHTML = rows.length
-          ? rows.map((r, i) => `<tr><td>${i + 1}</td><td>${r.nickname}</td><td>${r.status === "caught" ? "🚨 被抓" : "✅ 通關"}</td><td style="text-align:right;font-weight:700;">${r.score}</td></tr>`).join("")
+          ? rows.map((r, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(r.nickname)}</td><td>${r.status === "caught" ? "🚨 被抓" : "✅ 通關"}</td><td style="text-align:right;font-weight:700;">${r.score}</td></tr>`).join("")
           : `<tr><td colspan="4" style="color:var(--muted);text-align:center;">本局尚無成績</td></tr>`;
       } catch {
         $("boardBody").innerHTML = `<tr><td colspan="4" style="color:#fca5a5;text-align:center;">排行榜讀取失敗</td></tr>`;
       }
     }
 
+    function startResultPolling(roundId) {
+      if (boardTimer) return;
+      loadBoard(roundId);
+      boardTimer = setInterval(() => {
+        if (state?.phase === "RESULT") loadBoard(roundId);
+      }, 2000);
+    }
+
+    function stopResultPolling() {
+      if (boardTimer) {
+        clearInterval(boardTimer);
+        boardTimer = null;
+      }
+    }
+
     async function syncState() {
       try {
-        const res = await fetch(`${API_BASE}/api/state`, { cache: "no-store" });
+        const res = await fetch(`${API_BASE}/api/state?t=${Date.now()}`, { cache: "no-store" });
         const data = await res.json();
         offsetMs = data.serverTime - Date.now();
         const prevPhase = state?.phase, prevRound = state?.roundId;
@@ -255,6 +278,7 @@
         $("connNote").textContent = `已連接 Worker · 局號 #${data.roundId}`;
 
         if (data.phase === "WAITING") {
+          stopResultPolling();
           joinedRound = data.roundId;
           score = 0; lives = 3; slackCount = 0;
           isPhoneOut = false; mKeyLocked = false; isDead = false;
@@ -264,9 +288,10 @@
         if (prevPhase === "PLAYING" && data.phase === "RESULT" && joinedRound === prevRound) {
           submitScore(prevRound, score, isDead ? "caught" : "done");
         }
-        if (data.phase === "RESULT" && loadedRound !== data.roundId) {
-          loadedRound = data.roundId;
-          loadBoard(data.roundId);
+        if (data.phase === "RESULT") {
+          startResultPolling(data.roundId);
+        } else {
+          stopResultPolling();
         }
       } catch {
         $("connNote").textContent = "⚠️ 無法連線至 Worker，請檢查網路或 CORS";
@@ -324,7 +349,7 @@
         }
       } else {
         box.className = "stage warn";
-        setBossMedia("safe");
+        setBossMedia("warn");
         $("stageText").textContent = "結算中，查看右側同局排行榜";
         $("waitBox").textContent = "倒數結束後自動進入下一局。";
         $("playControls").classList.add("hidden");
