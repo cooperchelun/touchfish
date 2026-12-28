@@ -19,7 +19,7 @@
     .stage.safe { border-color:var(--safe); background:rgba(34,197,94,.12); }
     .stage.warn { border-color:var(--warn); background:rgba(245,158,11,.18); }
     .stage.watch { border-color:var(--danger); background:rgba(239,68,68,.22); }
-    .emoji { font-size:52px; }
+    .stage-img { width:150px; height:150px; object-fit:contain; border-radius:12px; margin:0 auto 6px; display:block; background:#0f172a; }
     .btns { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
     button { padding:13px; border:none; border-radius:12px; font-weight:700; cursor:pointer; }
     .btn-slack { background:#2563eb; color:#fff; }
@@ -51,7 +51,7 @@
       </div>
 
       <div id="stageBox" class="stage safe">
-        <div id="stageEmoji" class="emoji">👨‍💼</div>
+        <img id="stageImg" class="stage-img" src="./assets/femme-soule-soule.gif" alt="老闆狀態" />
         <div id="stageText" style="font-weight:700;margin-top:6px;">同步伺服器中...</div>
       </div>
 
@@ -85,14 +85,37 @@
     const API_BASE = "https://boss-game-api.cooperchelun.workers.dev";
     const SCORE_PER_M = 10;
 
+    const BOSS_MEDIA = {
+      safe: "./assets/femme-soule-soule.gif",
+      warn: "./assets/ready.jpg",
+      watch: "./assets/IMG_3362.jpeg",
+      dead: "./assets/IMG_3362.jpeg"
+    };
+
     let offsetMs = 0, state = null, joinedRound = null, submittedRound = null, loadedRound = null;
     let isPhoneOut = false, mKeyLocked = false, isDead = false;
     let score = 0, lives = 3, slackCount = 0, soundOn = false;
     let activeWatchKey = null, caughtInWatchWave = false;
 
     const $ = (id) => document.getElementById(id);
+    const stageImg = $("stageImg");
     const nickInput = $("nicknameInput");
     nickInput.value = localStorage.getItem("boss_nick") || ("玩家_" + Math.floor(Math.random() * 900 + 100));
+
+    stageImg.addEventListener("error", () => {
+      if (stageImg.dataset.fallbackApplied) return;
+      stageImg.dataset.fallbackApplied = "1";
+      stageImg.src = "./assets/ready.jpg";
+    });
+
+    function setBossMedia(key) {
+      const nextSrc = BOSS_MEDIA[key] || BOSS_MEDIA.safe;
+      if (stageImg.dataset.key !== key) {
+        stageImg.dataset.key = key;
+        delete stageImg.dataset.fallbackApplied;
+        stageImg.src = nextSrc;
+      }
+    }
 
     function beep(freq = 660, ms = 90) {
       if (!soundOn) return;
@@ -132,7 +155,7 @@
       if (isDead || caughtInWatchWave) return;
       caughtInWatchWave = true;
       lives = Math.max(0, lives - 1);
-      isPhoneOut = false; // 被抓到強制收起手機，仍需注意下一波
+      isPhoneOut = false;
       beep(220, 180);
       $("waitBox").textContent = reasonText;
       renderHud();
@@ -145,7 +168,7 @@
     function pressMOnce() {
       if (state?.phase !== "PLAYING" || joinedRound !== state.roundId || isDead) return;
       const ev = getBossEvent(Date.now() + offsetMs - state.playingStart);
-      isPhoneOut = true; // 摸魚時手機拿出來，只有 Space 才能收起
+      isPhoneOut = true;
       if (ev.status === "watch") {
         loseLife("🚨 老師盯場時還拿著手機，扣 1 命！");
         return;
@@ -174,7 +197,7 @@
         hidePhoneBySpace();
       } else if (e.key === "m" || e.key === "M") {
         e.preventDefault();
-        if (e.repeat || mKeyLocked) return; // 長按無效，必須放開再按
+        if (e.repeat || mKeyLocked) return;
         mKeyLocked = true;
         pressMOnce();
       }
@@ -262,7 +285,7 @@
       const box = $("stageBox");
       if (state.phase === "WAITING") {
         box.className = "stage safe";
-        $("stageEmoji").textContent = "⏳";
+        setBossMedia("safe");
         $("stageText").textContent = "等待多人同步開局…";
         $("waitBox").textContent = "已登記本局資格，倒數歸零後大家一起開始！";
         $("playControls").classList.add("hidden");
@@ -270,7 +293,7 @@
         $("playControls").classList.toggle("hidden", joinedRound !== state.roundId || isDead);
         if (joinedRound !== state.roundId) {
           box.className = "stage warn";
-          $("stageEmoji").textContent = "👀";
+          setBossMedia("warn");
           $("stageText").textContent = "本局進行中（中途進站觀戰）";
           $("waitBox").textContent = "請等本局結束進入 RESULT / WAITING 再參賽。";
         } else {
@@ -289,7 +312,7 @@
           }
 
           box.className = "stage " + ev.status;
-          $("stageEmoji").textContent = ev.status === "safe" ? "👨‍💼" : ev.status === "warn" ? "👀" : "😡";
+          setBossMedia(isDead ? "dead" : ev.status);
           $("stageText").textContent = isDead ? "生命歸零，等待結算…" :
             ev.status === "safe" ? "老師背對中，單按 M 摸魚（長按無效）！" :
             ev.status === "warn" ? "轉身預告！快按 Space 收起手機！" : "老師盯場中！手機在外會扣命！";
@@ -301,7 +324,7 @@
         }
       } else {
         box.className = "stage warn";
-        $("stageEmoji").textContent = "🏆";
+        setBossMedia("safe");
         $("stageText").textContent = "結算中，查看右側同局排行榜";
         $("waitBox").textContent = "倒數結束後自動進入下一局。";
         $("playControls").classList.add("hidden");
